@@ -4,9 +4,10 @@ import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, PUBLIC_TEST_FUNCTION, SUBMIT_TE
 const db = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 const $ = (s, root=document) => root.querySelector(s);
 const $$ = (s, root=document) => [...root.querySelectorAll(s)];
-const state = { user:null, profile:null, isAdmin:false, tests:[], page:"dashboard", student:null, timer:null, questions:[] };
+const state = { user:null, profile:null, isAdmin:false, tests:[], page:"dashboard", student:null, timer:null, questions:[], submitting:false };
 
 function toast(message){ const el=$("#toast"); el.textContent=message; el.classList.add("show"); setTimeout(()=>el.classList.remove("show"),2800); }
+function guardAsync(fn){return(...args)=>{try{return Promise.resolve(fn(...args)).catch(err=>{console.error("TestLab async error:",err);toast(err?.message||"Xatolik yuz berdi.");});}catch(err){console.error("TestLab async error:",err);toast(err?.message||"Xatolik yuz berdi.");}};}
 function money(n){ return new Intl.NumberFormat("uz-UZ").format(Number(n||0))+" so‘m"; }
 function escapeHtml(v=""){ return String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 function shortDate(v){ return v ? new Date(v).toLocaleDateString("uz-UZ",{day:"2-digit",month:"short",year:"numeric"}) : "—"; }
@@ -45,13 +46,13 @@ function showAuthMode(signup){
   $("#auth-toggle").textContent=signup?"Hisobingiz bormi? Kirish":"Hisobingiz yo‘qmi? Ro‘yxatdan o‘ting";
   $("#auth-form").dataset.mode=signup?"signup":"login";
 }
-$("#auth-toggle").addEventListener("click",()=>showAuthMode($("#auth-form").dataset.mode!=="signup"));\n
-$("#forgot-password").addEventListener("click",async()=>{
+$("#auth-toggle").addEventListener("click",()=>showAuthMode($("#auth-form").dataset.mode!=="signup"));
+$("#forgot-password").addEventListener("click",guardAsync(async()=>{
   const email=$("#auth-email").value.trim();
   if(!email){toast("Avval email manzilingizni kiriting.");return;}
   const {error}=await db.auth.resetPasswordForEmail(email,{redirectTo:location.origin});
   if(error)toast(error.message);else toast("Parolni tiklash havolasi emailingizga yuborildi.");
-});
+}));
 
 showAuthMode(false);
 $("#auth-form").addEventListener("submit",async e=>{
@@ -73,8 +74,8 @@ $("#auth-form").addEventListener("submit",async e=>{
   }catch(err){toast(err.message||"Xatolik yuz berdi");}
   finally{$("#auth-submit").disabled=false;}
 });
-$("#signout").addEventListener("click",async()=>{await db.auth.signOut();state.user=null;showAuth();});
-$("#main-nav").addEventListener("click",e=>{const b=e.target.closest("[data-page]");if(b)renderPage(b.dataset.page);});
+$("#signout").addEventListener("click",guardAsync(async()=>{const {error}=await db.auth.signOut();if(error)throw error;state.user=null;showAuth();}));
+$("#main-nav").addEventListener("click",e=>{const b=e.target.closest("[data-page]");if(b)guardAsync(renderPage)(b.dataset.page);});
 $("#new-test-top").addEventListener("click",openCreate);
 $("#close-create").addEventListener("click",closeCreate);
 $("#cancel-create").addEventListener("click",closeCreate);
@@ -91,8 +92,8 @@ function addQuestionEditor(){
   box.querySelector(".remove-question").addEventListener("click",()=>{box.remove();renumberQuestions();});
   $("#question-editor").append(box);
 }
-function renumberQuestions(){$$("#question-editor .question-box").forEach((b,i)=>{b.querySelector(".question-top b").textContent="Savol "+(i+1);});}
-$("#create-test-form").addEventListener("submit",async e=>{
+function renumberQuestions(){$$("#question-editor .question-box").forEach((b,i)=>{b.querySelector(".question-top b").textContent="Savol "+(i+1);b.querySelectorAll('input[type="radio"]').forEach(r=>r.name=`correct-${i+1}`);});}
+$("#create-test-form").addEventListener("submit",guardAsync(async e=>{
   e.preventDefault();
   const boxes=$$("#question-editor .question-box");
   const questions=boxes.map(box=>{
@@ -112,7 +113,7 @@ $("#create-test-form").addEventListener("submit",async e=>{
     if(kerr){toast("Javob kaliti saqlanmadi: "+kerr.message);return;}
   }
   closeCreate();toast("Test muvaffaqiyatli saqlandi.");await loadTests();await renderPage("tests");
-});
+}));
 async function renderPage(page){
   state.page=page;
   $$(".nav-item[data-page]").forEach(b=>b.classList.toggle("active",b.dataset.page===page));
@@ -125,7 +126,7 @@ async function renderPage(page){
 }
 function statCard(label,value,icon){return `<div class="stat-card"><span>${label}</span><div class="stat-icon">${icon}</div><strong>${value}</strong></div>`;}
 async function currentPlan(){
-  const {data}=await db.from("tl_subscriptions").select("plan_code,ends_at,status").eq("user_id",state.user.id).eq("status","active").order("created_at",{ascending:false}).limit(1).maybeSingle();
+  const {data}=await db.from("tl_subscriptions").select("plan_code,ends_at,status").eq("user_id",state.user.id).eq("status","active").gt("ends_at",new Date().toISOString()).order("created_at",{ascending:false}).limit(1).maybeSingle();
   return data;
 }
 async function renderDashboard(){
@@ -134,13 +135,13 @@ async function renderDashboard(){
   $("#page-content").innerHTML=`<div class="welcome"><div><span class="eyebrow">SHAXSIY KABINET</span><h1>Assalomu alaykum, ${escapeHtml(state.user.user_metadata?.full_name||"ustoz")}!</h1><p>Testlaringiz va o‘quvchilar natijalarini bir joydan boshqaring.</p></div><button class="btn primary" id="create-from-dash">＋ Test yaratish</button></div>
   <div class="stats-grid">${statCard("Jami testlar",total,"▤")}${statCard("Faol testlar",active,"◉")}${statCard("Yopilgan testlar",closed,"✓")}${statCard("Tarif",escapeHtml((plan?.plan_code||"Free").toUpperCase()),"◈")}</div>
   <div class="section-head"><div><h3>So‘nggi testlar</h3><p>Oxirgi yaratilgan testlaringiz</p></div><button class="btn soft" id="view-all-tests">Barchasi →</button></div><div id="recent-tests"></div>`;
-  $("#create-from-dash").onclick=openCreate;$("#view-all-tests").onclick=()=>renderPage("tests");
+  $("#create-from-dash").onclick=openCreate;$("#view-all-tests").onclick=guardAsync(()=>renderPage("tests"));
   renderTestCards($("#recent-tests"),state.tests.slice(0,4));
 }
 function renderTestCards(root,tests){
   if(!tests.length){root.innerHTML=`<div class="empty"><strong>Hali test yaratilmagan</strong>Birinchi testingizni yaratib, o‘quvchilaringiz bilan ulashing.</div>`;return;}
   root.innerHTML=`<div class="test-grid">${tests.map(t=>`<article class="test-card"><div class="test-meta"><span class="pill ${t.status}">${t.status==="active"?"FAOL":t.status==="closed"?"YOPILGAN":"QORALAMA"}</span><span>${escapeHtml(t.subject||"Fan belgilanmagan")}</span><span>${shortDate(t.created_at)}</span></div><h3>${escapeHtml(t.title)}</h3><div class="test-meta">${escapeHtml(t.grade||"")}${t.duration_minutes?` · ${t.duration_minutes} daqiqa`:""}</div><div class="test-actions">${t.status==="draft"?`<button class="btn primary activate-test" data-id="${t.id}">Faollashtirish</button>`:""}${t.status==="active"?`<button class="btn ghost close-test" data-id="${t.id}">Testni yopish</button><button class="btn soft copy-test" data-code="${t.public_code}">Linkni nusxalash</button>`:""}<button class="btn soft results-test" data-id="${t.id}">Natijalar</button></div></article>`).join("")}</div>`;
-  root.onclick=handleTestActions;
+  root.onclick=guardAsync(handleTestActions);
 }
 async function handleTestActions(e){
   const activate=e.target.closest(".activate-test"),close=e.target.closest(".close-test"),copy=e.target.closest(".copy-test"),results=e.target.closest(".results-test");
@@ -159,13 +160,13 @@ async function renderResults(testId){
   if(error){toast(error.message);return;}
   const rows=attempts||[], avg=rows.length?Math.round(rows.reduce((s,a)=>s+Number(a.percentage),0)/rows.length):0;
   const top=rows.slice(0,3);
-  const announcement=`📊 ${test.title} — TEST NATIJALARI\\n\\nJami qatnashchilar: ${rows.length} nafar\\nO‘rtacha natija: ${avg}%\\n\\n🏆 TOP o‘quvchilar:\\n${top.map((a,i)=>`${i+1}. ${a.student_name} — ${a.score}/${a.max_score} (${a.percentage}%)`).join("\\n")||"Hozircha natija yo‘q"}\\n\\nBarcha qatnashchilarga rahmat!`;
+  const announcement=`📊 ${test.title} — TEST NATIJALARI\n\nJami qatnashchilar: ${rows.length} nafar\nO‘rtacha natija: ${avg}%\n\n🏆 TOP o‘quvchilar:\n${top.map((a,i)=>`${i+1}. ${a.student_name} — ${a.score}/${a.max_score} (${a.percentage}%)`).join("\n")||"Hozircha natija yo‘q"}\n\nBarcha qatnashchilarga rahmat!`;
   $("#page-content").innerHTML=`<div class="welcome"><div><span class="eyebrow">TEST NATIJALARI</span><h1>${escapeHtml(test.title)}</h1><p>${test.status==="closed"?"Yopilgan test · Tarixda saqlangan":"Faol test"}</p></div><button class="btn ghost" id="back-tests">← Orqaga</button></div>
   <div class="stats-grid">${statCard("Qatnashchilar",rows.length,"♙")}${statCard("O‘rtacha natija",avg+"%","◉")}${statCard("Eng yuqori",rows[0]?rows[0].percentage+"%":"—","★")}${statCard("Holat",test.status==="closed"?"Yopilgan":test.status,"✓")}</div>
   <div class="section-head"><div><h3>Qatnashchilar</h3><p>Natijalar eng yuqori balldan boshlab saralangan.</p></div><button class="btn primary" id="copy-announcement">Matnni nusxalash</button></div>
   <div class="panel" style="margin-bottom:15px"><h3>Natijalarni e’lon qilish matni</h3><textarea id="announcement-text" rows="7" style="width:100%;margin-top:10px;border:1px solid var(--line);border-radius:12px;padding:12px;font:13px/1.6 'DM Sans'">${escapeHtml(announcement)}</textarea></div>
   <div class="table-wrap"><table><thead><tr><th>#</th><th>O‘quvchi</th><th>Natija</th><th>Foiz</th><th>Topshirilgan vaqt</th></tr></thead><tbody>${rows.map((a,i)=>`<tr><td>${i+1}</td><td>${escapeHtml(a.student_name)}</td><td>${a.score}/${a.max_score}</td><td>${a.percentage}%</td><td>${new Date(a.submitted_at).toLocaleString("uz-UZ")}</td></tr>`).join("")||`<tr><td colspan="5">Hali topshirilgan test yo‘q.</td></tr>`}</tbody></table></div>`;
-  $("#back-tests").onclick=()=>renderPage("tests");$("#copy-announcement").onclick=()=>navigator.clipboard.writeText($("#announcement-text").value).then(()=>toast("E’lon matni nusxalandi."));
+  $("#back-tests").onclick=guardAsync(()=>renderPage("tests"));$("#copy-announcement").onclick=guardAsync(async()=>{await navigator.clipboard.writeText($("#announcement-text").value);toast("E’lon matni nusxalandi.");});
 }
 async function renderPayments(){
   const [{data:plans,error:pErr},{data:methods,error:mErr},{data:subs}]=await Promise.all([
@@ -182,11 +183,11 @@ async function renderPayments(){
   <div class="section-head"><div><h3>To‘lovlar tarixi</h3><p>Yuborgan cheklar va tekshiruv holati.</p></div></div><div id="my-payments"></div>`;
   $("#payment-plan").addEventListener("change",()=>{$("#payment-amount").value=$("#payment-plan").selectedOptions[0]?.dataset.price||"";});
   $("#payment-amount").value=$("#payment-plan").selectedOptions[0]?.dataset.price||"";
-  $$(".copy-card").forEach(b=>b.onclick=()=>navigator.clipboard.writeText(b.dataset.card).then(()=>toast("Karta raqami nusxalandi.")));
+  $$(".copy-card").forEach(b=>b.onclick=guardAsync(async()=>{await navigator.clipboard.writeText(b.dataset.card);toast("Karta raqami nusxalandi.");}));
   $$(".choose-plan").forEach(b=>b.onclick=()=>{$("#payment-plan").value=b.dataset.plan;$("#payment-amount").value=b.dataset.price;$("#payment-form").scrollIntoView({behavior:"smooth"});});
   const {data:payments}=await db.from("tl_payment_submissions").select("*").eq("user_id",state.user.id).order("submitted_at",{ascending:false});
   $("#my-payments").innerHTML=(payments||[]).length?`<div class="table-wrap"><table><thead><tr><th>Tarif</th><th>Summa</th><th>Holat</th><th>Sana</th><th>Admin izohi</th></tr></thead><tbody>${payments.map(p=>`<tr><td>${escapeHtml(p.plan_code)}</td><td>${money(p.amount_uzs)}</td><td><span class="pill ${p.status==="approved"?"active":p.status==="rejected"?"closed":"draft"}">${p.status}</span></td><td>${shortDate(p.submitted_at)}</td><td>${escapeHtml(p.admin_note||"—")}</td></tr>`).join("")}</tbody></table></div>`:`<div class="empty">Hozircha to‘lov yuborilmagan.</div>`;
-  $("#payment-form").onsubmit=submitPayment;
+  $("#payment-form").onsubmit=guardAsync(submitPayment);
 }
 async function submitPayment(e){
   e.preventDefault();const file=$("#payment-receipt").files[0];if(!file)return;
@@ -214,14 +215,15 @@ async function renderAdmin(){
   <div class="section-head"><div><h3>To‘lovlarni tekshirish</h3><p>Chekni ko‘rib, xizmatni faollashtiring yoki rad eting.</p></div></div>
   <div class="table-wrap"><table><thead><tr><th>Foydalanuvchi</th><th>Tarif</th><th>Summa</th><th>Chek</th><th>Holat</th><th>Amal</th></tr></thead><tbody id="admin-payments">${(payments||[]).map(p=>`<tr data-payment="${p.id}"><td>${escapeHtml(profiles?.find(u=>u.id===p.user_id)?.email||p.user_id.slice(0,8))}</td><td>${escapeHtml(p.plan_code)}</td><td>${money(p.amount_uzs)}</td><td><button class="text-btn view-receipt" data-path="${escapeHtml(p.receipt_path)}">Ko‘rish</button></td><td><span class="pill ${p.status==="approved"?"active":p.status==="rejected"?"closed":"draft"}">${p.status}</span></td><td>${p.status==="pending"?`<div class="inline-actions"><button class="btn primary approve-payment" data-id="${p.id}">Tasdiqlash</button><button class="btn ghost reject-payment" data-id="${p.id}">Rad etish</button></div>`:"—"}</td></tr>`).join("")||`<tr><td colspan="6">To‘lovlar yo‘q.</td></tr>`}</tbody></table></div>
   <div class="section-head"><div><h3>To‘lov kartalarini boshqarish</h3><p>Bu ma’lumotlar foydalanuvchilarga to‘lov sahifasida ko‘rinadi.</p></div></div>
-  <div class="panel"><form id="card-form" class="form-grid"><label class="field">Karta nomi<input id="card-title" required placeholder="Uzcard / Humo"></label><label class="field">Bank<input id="card-bank" placeholder="Bank nomi"></label><label class="field">Karta egasi<input id="card-holder" required placeholder="F.I.Sh."></label><label class="field">Karta raqami<input id="card-number" required inputmode="numeric" maxlength="32" placeholder="8600 0000 0000 0000"></label><label class="field">To‘lov izohi<input id="card-instructions" placeholder="To‘lov maqsadi"></label><div class="field" style="justify-content:end"><button class="btn primary" type="submit">＋ Kartani qo‘shish</button></div></form><div id="admin-cards"></div></div>
+  <div class="panel"><form id="card-form" class="form-grid"><input id="card-id" type="hidden"><label class="field">Karta nomi<input id="card-title" required placeholder="Uzcard / Humo"></label><label class="field">Bank<input id="card-bank" placeholder="Bank nomi"></label><label class="field">Karta egasi<input id="card-holder" required placeholder="F.I.Sh."></label><label class="field">Karta raqami<input id="card-number" required inputmode="numeric" maxlength="32" placeholder="8600 0000 0000 0000"></label><label class="field">To‘lov izohi<input id="card-instructions" placeholder="To‘lov maqsadi"></label><div class="field" style="justify-content:end;gap:8px"><button class="btn primary" id="card-submit" type="submit">＋ Kartani qo‘shish</button><button class="btn ghost hidden" id="card-cancel" type="button">Bekor qilish</button></div></form><div id="admin-cards"></div></div>
   <div class="section-head"><div><h3>Tarif narxlari</h3><p>Pro tarif narxi va amal qilish muddatini sozlang.</p></div></div>
   <div class="panel" id="plan-settings">${(plans||[]).map(p=>`<form class="plan-edit form-grid" data-code="${p.code}"><label class="field">${escapeHtml(p.name)} narxi (so‘m)<input type="number" min="0" value="${p.price_uzs}" name="price"></label><label class="field">Amal qilish muddati (kun)<input type="number" min="1" value="${p.duration_days}" name="days"></label><div class="field"><button class="btn soft" type="submit">Saqlash</button></div></form>`).join("")}</div>
   <div class="section-head"><div><h3>Foydalanuvchilar</h3><p>Ro‘yxatdan o‘tgan o‘qituvchilar.</p></div></div>
   <div class="table-wrap"><table><thead><tr><th>Ism</th><th>Email</th><th>Ro‘yxatdan o‘tgan</th></tr></thead><tbody>${(profiles||[]).map(u=>`<tr><td>${escapeHtml(u.full_name||"—")}</td><td>${escapeHtml(u.email)}</td><td>${shortDate(u.created_at)}</td></tr>`).join("")}</tbody></table></div>`;
-  $("#admin-payments").addEventListener("click",handleAdminPayment);
-  $("#card-form").onsubmit=addPaymentMethod;
-  $("#plan-settings").addEventListener("submit",savePlan);
+  $("#admin-payments").addEventListener("click",guardAsync(handleAdminPayment));
+  $("#card-form").onsubmit=guardAsync(addPaymentMethod);
+  $("#card-cancel").onclick=resetPaymentMethodForm;
+  $("#plan-settings").addEventListener("submit",guardAsync(savePlan));
   await loadAdminCards();
 }
 async function handleAdminPayment(e){
@@ -236,13 +238,17 @@ async function handleAdminPayment(e){
 }
 async function addPaymentMethod(e){
   e.preventDefault();
-  const payload={title:$("#card-title").value.trim(),bank_name:$("#card-bank").value.trim(),card_holder:$("#card-holder").value.trim(),card_number:$("#card-number").value.trim(),instructions:$("#card-instructions").value.trim(),is_active:true};
-  const {error}=await db.from("tl_payment_methods").insert(payload);if(error){toast(error.message);return;}toast("To‘lov kartasi qo‘shildi.");e.target.reset();await loadAdminCards();
+  const payload={title:$("#card-title").value.trim(),bank_name:$("#card-bank").value.trim(),card_holder:$("#card-holder").value.trim(),card_number:$("#card-number").value.trim(),instructions:$("#card-instructions").value.trim()};
+  const id=$("#card-id").value;const {error}=id?await db.from("tl_payment_methods").update(payload).eq("id",id):await db.from("tl_payment_methods").insert({...payload,is_active:true});
+  if(error)throw error;toast(id?"To‘lov kartasi yangilandi.":"To‘lov kartasi qo‘shildi.");resetPaymentMethodForm();await loadAdminCards();
 }
+function resetPaymentMethodForm(){$("#card-form").reset();$("#card-id").value="";$("#card-submit").textContent="＋ Kartani qo‘shish";$("#card-cancel").classList.add("hidden");}
 async function loadAdminCards(){
   const {data,error}=await db.from("tl_payment_methods").select("*").order("created_at",{ascending:false});if(error)return;
-  $("#admin-cards").innerHTML=(data||[]).map(c=>`<div class="test-card" style="margin-top:9px;display:flex;justify-content:space-between;align-items:center;gap:10px"><div><b>${escapeHtml(c.title)}</b><div class="muted tiny">${escapeHtml(c.card_number)} · ${escapeHtml(c.card_holder)}</div></div><button class="btn ghost toggle-card" data-id="${c.id}" data-active="${c.is_active}">${c.is_active?"O‘chirish":"Yoqish"}</button></div>`).join("")||`<p class="muted tiny">Hali karta qo‘shilmagan.</p>`;
-  $$(".toggle-card").forEach(b=>b.onclick=async()=>{const {error}=await db.from("tl_payment_methods").update({is_active:b.dataset.active!=="true"}).eq("id",b.dataset.id);if(error)toast(error.message);else loadAdminCards();});
+  $("#admin-cards").innerHTML=(data||[]).map(c=>`<div class="test-card" style="margin-top:9px;display:flex;justify-content:space-between;align-items:center;gap:10px"><div><b>${escapeHtml(c.title)}</b><div class="muted tiny">${escapeHtml(c.card_number)} · ${escapeHtml(c.card_holder)}</div></div><div class="inline-actions"><button class="btn soft edit-card" data-id="${c.id}">Tahrirlash</button><button class="btn ghost toggle-card" data-id="${c.id}" data-active="${c.is_active}">${c.is_active?"O‘chirish":"Yoqish"}</button><button class="btn ghost danger delete-card" data-id="${c.id}">Butunlay o‘chirish</button></div></div>`).join("")||`<p class="muted tiny">Hali karta qo‘shilmagan.</p>`;
+  $$(".edit-card").forEach(b=>b.onclick=()=>{const c=data.find(x=>x.id===b.dataset.id);if(!c)return;$("#card-id").value=c.id;$("#card-title").value=c.title;$("#card-bank").value=c.bank_name||"";$("#card-holder").value=c.card_holder;$("#card-number").value=c.card_number;$("#card-instructions").value=c.instructions||"";$("#card-submit").textContent="Saqlash";$("#card-cancel").classList.remove("hidden");$("#card-form").scrollIntoView({behavior:"smooth"});});
+  $$(".toggle-card").forEach(b=>b.onclick=guardAsync(async()=>{const {error}=await db.from("tl_payment_methods").update({is_active:b.dataset.active!=="true"}).eq("id",b.dataset.id);if(error)throw error;await loadAdminCards();}));
+  $$(".delete-card").forEach(b=>b.onclick=guardAsync(async()=>{if(!confirm("Bu to‘lov kartasini butunlay o‘chirasizmi?"))return;const {error}=await db.from("tl_payment_methods").delete().eq("id",b.dataset.id);if(error)throw error;toast("To‘lov kartasi o‘chirildi.");await loadAdminCards();}));
 }
 async function savePlan(e){
   const form=e.target.closest(".plan-edit");if(!form)return;e.preventDefault();
@@ -272,13 +278,16 @@ function renderStudentQuestions(){
   $("#student-answers").onsubmit=e=>{e.preventDefault();submitStudentAnswers(false);};
 }
 async function submitStudentAnswers(auto){
-  const form=$("#student-answers");if(!form)return;
+  const form=$("#student-answers");if(!form||state.submitting)return;
   const answers=state.student.questions.map(q=>{const v=$(`input[name="q-${q.id}"]:checked`,form);return v?{question_id:q.id,selected_option:Number(v.value)}:null;});
   if(answers.some(a=>!a)){if(!auto){toast("Barcha savollarga javob bering.");return;}state.student.questions.forEach(q=>{if(!answers.find(a=>a?.question_id===q.id))answers[answers.findIndex(a=>a===null)]={question_id:q.id,selected_option:0};});}
-  $$("input,button",form).forEach(el=>el.disabled=true);
-  const response=await fetch(SUBMIT_TEST_FUNCTION,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({public_code:state.student.code,student_name:state.student.name,client_attempt_key:state.student.attemptKey,answers})});
-  const data=await response.json();if(!response.ok){toast(data.error||"Yuborishda xatolik.");$$("input,button",form).forEach(el=>el.disabled=false);return;}
-  clearInterval(state.timer);localStorage.setItem(`testlab-attempt-${state.student.code}-done`,"1");
-  const r=data.result;$("#public-root").innerHTML=`<div class="public-card public-result"><div class="public-brand" style="justify-content:center"><div class="brand-mark">T</div>TestLab</div><span class="pill active">TEST YAKUNLANDI</span><h1>Rahmat, ${escapeHtml(state.student.name)}!</h1><p class="muted">Javoblaringiz muvaffaqiyatli qabul qilindi.</p><strong>${r.score}/${r.max_score}</strong><div class="result-summary" style="justify-content:center"><span>Natija: ${r.percentage}%</span><span>Holat: Yuborildi</span></div><p class="tiny muted">Yakuniy reytingni o‘qituvchingiz e’lon qiladi.</p></div>`;
+  state.submitting=true;$$("input,button",form).forEach(el=>el.disabled=true);
+  try{
+    const response=await fetch(SUBMIT_TEST_FUNCTION,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({public_code:state.student.code,student_name:state.student.name,client_attempt_key:state.student.attemptKey,answers})});
+    const data=await response.json();if(!response.ok)throw new Error(data.error||"Yuborishda xatolik.");
+    clearInterval(state.timer);try{localStorage.setItem(`testlab-attempt-${state.student.code}-done`,"1");}catch{}
+    const r=data.result;$("#public-root").innerHTML=`<div class="public-card public-result"><div class="public-brand" style="justify-content:center"><div class="brand-mark">T</div>TestLab</div><span class="pill active">TEST YAKUNLANDI</span><h1>Rahmat, ${escapeHtml(state.student.name)}!</h1><p class="muted">Javoblaringiz muvaffaqiyatli qabul qilindi.</p><strong>${r.score}/${r.max_score}</strong><div class="result-summary" style="justify-content:center"><span>Natija: ${r.percentage}%</span><span>Holat: Yuborildi</span></div><p class="tiny muted">Yakuniy reytingni o‘qituvchingiz e’lon qiladi.</p></div>`;
+  }catch(err){toast(err.message||"Tarmoq xatosi. Javoblaringizni qayta yuboring.");$$("input,button",form).forEach(el=>el.disabled=false);}
+  finally{state.submitting=false;}
 }
-boot();
+guardAsync(boot)();

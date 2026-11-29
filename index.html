@@ -29,7 +29,8 @@
         <label class="field">Parol<input id="auth-password" type="password" autocomplete="current-password" minlength="8" required placeholder="Kamida 8 ta belgi"></label>
         <button id="auth-submit" class="btn primary wide" type="submit">Kirish</button>
       </form>
-      <button id="auth-toggle" class="text-btn wide">Hisobingiz yo‘qmi? Ro‘yxatdan o‘ting</button>\n      <button id="forgot-password" class="text-btn wide tiny">Parolni unutdingizmi?</button>
+      <button id="auth-toggle" class="text-btn wide" type="button">Hisobingiz yo‘qmi? Ro‘yxatdan o‘ting</button>
+      <button id="forgot-password" class="text-btn wide tiny" type="button">Parolni unutdingizmi?</button>
       <p class="tiny muted center">Email tasdiqlash talab qilinishi mumkin. Admin huquqi faqat ruxsat berilgan tasdiqlangan emailga beriladi.</p>
     </div>
     <p class="auth-foot">© 2026 TestLab · Ta’lim uchun yaratilgan</p>
@@ -58,9 +59,9 @@
     </div>
   </section>
 
-  <dialog id="create-dialog" class="modal">
+  <dialog id="create-dialog" class="modal" aria-labelledby="create-dialog-title">
     <form id="create-test-form" method="dialog">
-      <div class="modal-head"><div><span class="eyebrow">TEST BUILDER</span><h2>Yangi test yaratish</h2></div><button type="button" class="icon-btn" id="close-create">×</button></div>
+      <div class="modal-head"><div><span class="eyebrow">TEST BUILDER</span><h2 id="create-dialog-title">Yangi test yaratish</h2></div><button type="button" class="icon-btn" id="close-create">×</button></div>
       <div class="form-grid">
         <label class="field">Test nomi<input id="test-title" required maxlength="120" placeholder="Masalan: English Grammar — Unit 4"></label>
         <label class="field">Fan<input id="test-subject" placeholder="Ingliz tili"></label>
